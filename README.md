@@ -1,5 +1,5 @@
 
-# reddit2shorts
+# reddit2shorts advance
 
 Make youtube shorts from reddit posts
 
