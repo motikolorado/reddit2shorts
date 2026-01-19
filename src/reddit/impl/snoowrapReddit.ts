@@ -1,58 +1,46 @@
-import Snoowrap, { Comment, Submission } from "snoowrap";
-import { Timespan } from "snoowrap/dist/objects/Subreddit";
 import { RedditInterface } from "../RedditInterface";
+import fetch from "node-fetch";
 
-export class SnoowrapReddit implements RedditInterface {
-  private client;
+export class AuthlessReddit implements RedditInterface {
+  private baseUrl: string;
 
-  constructor(
-    clientId: string,
-    clientSecret: string,
-    username: string,
-    password: string,
-    userAgent: string = "reddit-maker"
-  ) {
-    this.client = new Snoowrap({
-      clientId: clientId,
-      clientSecret: clientSecret,
-      username: username,
-      password: password,
-      userAgent: userAgent,
-    });
+  constructor() {
+    this.baseUrl = "https://www.reddit.com";
   }
-  async getPost(id: string): Promise<Submission> {
-    return await this.client.getSubmission(id).fetch();
+
+  async getPost(id: string): Promise<any> {
+    const url = `${this.baseUrl}/comments/${id}.json`;
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      console.error(`Error fetching post ${id}: ${response.statusText}`);
+      return null;
+    }
+
+    const data = await response.json();
+    return data[0].data.children[0].data;
   }
+
   async getTextOnlyPostFromList(
     subreddits: string[],
-    category: "hot" | "new" | "top" | "controversial" = "hot",
-    topTime: Timespan = "day",
-    postLimit = 30
-  ): Promise<Submission> {
+    category: "hot" | "new" | "top" = "hot",
+    postLimit: number = 30
+  ): Promise<any> {
     for (const subName of subreddits) {
-      try {
-        const subreddit = this.client.getSubreddit(subName);
-        let posts;
+      const url = `${this.baseUrl}/r/${subName}/${category}.json?limit=${postLimit}`;
 
-        // Choose which method to call based on category
-        if (category === "hot") {
-          posts = await subreddit.getHot({ limit: postLimit });
-        } else if (category === "new") {
-          posts = await subreddit.getNew({ limit: postLimit });
-        } else if (category === "top") {
-          posts = await subreddit.getTop({ time: topTime, limit: postLimit });
-        } else if (category === "controversial") {
-          posts = await subreddit.getControversial({
-            time: topTime,
-            limit: postLimit,
-          });
-        } else {
-          throw new Error(`Invalid category: ${category}`);
+      try {
+        const response = await fetch(url);
+        if (!response.ok) {
+          console.error(`Error fetching subreddit ${subName}: ${response.statusText}`);
+          continue;
         }
 
-        // Filter for text-only posts
+        const data = await response.json();
+        const posts = data.data.children.map((child: any) => child.data);
+
         const textOnlyPosts = posts.filter(
-          (post) =>
+          (post: any) =>
             post.is_self &&
             !post.is_video &&
             !post.media &&
@@ -62,56 +50,40 @@ export class SnoowrapReddit implements RedditInterface {
         );
 
         if (textOnlyPosts.length > 0) {
-          const post =
+          const randomPost =
             textOnlyPosts[Math.floor(Math.random() * textOnlyPosts.length)];
-          return post;
+          return randomPost;
         }
       } catch (error) {
-        let message = "Unknown error"
-        if (error instanceof Error)
-          message = error.message
-        console.warn(`⚠️ Error fetching from r/${subName}: ${message}`);
+        console.error(`Error processing subreddit ${subName}:`, error);
       }
     }
 
-    console.log("❌ No text-only post found in the given list.");
+    console.log("No text-only post found in the given list.");
     return null;
   }
-  async getTopComments(
-    post: Submission,
-    count: number = 5,
-    textOnly: boolean = true,
-    excludeMods: boolean = true
-  ): Promise<Comment[]> {
-    // Fetch full comment tree with sorting
-    const refreshedPost = await post.fetch();
-    const comments = await refreshedPost.comments.fetchMore({
-      amount: 100,
-      skipReplies: true,
-    });
-    // console.log(comments.length);
 
-    // Filter and sort manually (Reddit's API default sort is unreliable via snoowrap)
-    const sorted = [...comments].sort((a, b) => b.score - a.score);
-    // console.log(sorted.length);
+  async getTopComments(postId: string, count: number = 5): Promise<any[]> {
+    const url = `${this.baseUrl}/comments/${postId}.json`;
+    const response = await fetch(url);
 
-    const filtered = sorted.filter((comment) => {
-      if (comment.body == "[deleted]" || comment.body == "[removed]") {
-        return false;
-      }
-      if (comment.body.length > 500) return false;
-      if (comment.ups < 10) return false;
-      return true;
-    });
-    // console.log(filtered.length);
-
-    return filtered.slice(0, count);
-  }
-  async getUserAvatarIfExists(username: string): Promise<string | null> {
-    if (username != "[deleted]") {
-      return (await this.client.getUser(username).fetch()).icon_img;
-    } else {
-      return null;
+    if (!response.ok) {
+      console.error(`Error fetching comments for post ${postId}: ${response.statusText}`);
+      return [];
     }
+
+    const data = await response.json();
+    const comments = data[1].data.children.map((child: any) => child.data);
+
+    const filteredComments = comments.filter(
+      (comment: any) =>
+        comment.body &&
+        comment.body !== "[deleted]" &&
+        comment.body !== "[removed]" &&
+        comment.body.length <= 500 &&
+        comment.ups >= 10
+    );
+
+    return filteredComments.slice(0, count);
   }
 }
